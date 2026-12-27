@@ -1,0 +1,61 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>My Practice Bot</title>
+<style>
+body{font-family:sans-serif;background:#10231c;color:#eef6f1;max-width:600px;margin:auto;padding:16px;line-height:1.9}
+select,button{font:inherit;padding:8px;margin:4px 0;width:100%}
+b{font-size:2rem;display:block}table{width:100%;text-align:left}
+</style>
+<h1>My Practice Bot</h1>
+<p>Practice money only. The bot runs while this page is open.</p>
+<select id="sym"><option>BTCUSDT<option>ETHUSDT<option>SOLUSDT<option>SUIUSDC</select>
+<select id="st"><option value="dca">DCA<option value="ladder">Ladder<option value="ema">EMA<option value="smc">SMC</select>
+<button id="go">Start bot</button>
+<p id="msg"></p>Total balance (USD)<b id="eq">1000.00</b>
+<table id="log"></table>
+<script>
+const FEE=.001,ORDER=50,MAX=5,GAP=.02,TAKE=.015,STOP=.08;
+let s,timer,run=0;
+const $=id=>document.getElementById(id);
+const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
+const ema=(a,n)=>a.reduce((v,p)=>v+2/(n+1)*(p-v));
+function rsi(c){let u=0,d=0;for(let i=1;i<c.length;i++){const x=c[i]-c[i-1],w=i<=14?1/i:1/14;u+=(Math.max(x,0)-u)*w;d+=(Math.max(-x,0)-d)*w}return d?100-100/(1+u/d):100}
+function signals(k,type){
+ const c=k.map(r=>+r[4]),p=c[c.length-1],last=s.lots[s.lots.length-1],lower=!last||p<=last.price*(1-GAP);
+ if(type=="dca"){const w=c.slice(-20),m=avg(w),sd=Math.sqrt(avg(w.map(x=>(x-m)**2)));return[last?lower:p<=m-2*sd&&rsi(c)<30,p>=m+2*sd]}
+ if(type=="ladder")return[lower&&rsi(c)<65,false];
+ if(type=="ema"){const up=ema(c,9)>ema(c,21),before=ema(c.slice(0,-1),9)>ema(c.slice(0,-1),21);return[up&&!before&&!last,!up]}
+ const h=Math.max(...k.slice(-100).map(r=>+r[2])),l=Math.min(...k.slice(-100).map(r=>+r[3]));
+ return[!last&&p<=l+.4*(h-l),p>=h-.25*(h-l)];
+}
+function step(k,type){
+ const p=+k[k.length-1][4],t=k[k.length-1][0];s.price=p;
+ if(t===s.last)return;s.last=t;
+ const[buy,exit]=signals(k,type);let sold=false;
+ if(s.lots.length){
+  const cost=s.lots.length*ORDER,qty=s.lots.reduce((a,l)=>a+l.qty,0),stop=p<=cost/qty*(1-STOP);
+  for(const l of [...s.lots].reverse()){const g=p*(1-FEE)*l.qty/ORDER-1;
+   if(stop||(type=="ladder"?g>=GAP:exit&&g>=TAKE)){s.cash+=l.qty*p*(1-FEE);s.lots.splice(s.lots.indexOf(l),1);s.log.unshift(["SELL",p]);sold=true}}
+ }
+ if(buy&&!sold&&s.lots.length<MAX&&s.cash>=ORDER){s.cash-=ORDER;s.lots.push({price:p,qty:ORDER*(1-FEE)/p});s.log.unshift(["BUY",p])}
+}
+function show(){
+ $("eq").textContent=(s.cash+s.lots.reduce((a,l)=>a+l.qty,0)*s.price*(1-FEE)).toFixed(2);
+ $("log").innerHTML=s.log.slice(0,30).map(x=>`<tr><td>${x[0]}<td>${x[1]}`).join("");
+}
+async function tick(sym,type,id){
+ try{
+  const r=await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${sym}&interval=5m&limit=500`);
+  if(!r.ok)throw 0;
+  const k=(await r.json()).slice(0,-1);
+  if(id!==run)return;
+  step(k,type);show();
+  $("msg").textContent="Running. Last price: "+s.price;
+ }catch(e){if(id===run)$("msg").textContent="Cannot get the price. Trying again…"}
+ if(id===run)timer=setTimeout(tick,30000,sym,type,id);
+}
+$("go").onclick=()=>{
+ clearTimeout(timer);s={cash:1000,lots:[],log:[],last:0,price:0};
+ $("eq").textContent="1000.00";$("log").innerHTML="";$("msg").textContent="Getting the price…";
+ tick($("sym").value,$("st").value,++run);
+};
+</script></html>
