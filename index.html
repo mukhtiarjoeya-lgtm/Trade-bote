@@ -1,61 +1,105 @@
 <!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>My Practice Bot</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>My Trade Bot</title>
 <style>
-body{font-family:sans-serif;background:#10231c;color:#eef6f1;max-width:600px;margin:auto;padding:16px;line-height:1.9}
-select,button{font:inherit;padding:8px;margin:4px 0;width:100%}
-b{font-size:2rem;display:block}table{width:100%;text-align:left}
+body{font-family:sans-serif;background:#10231c;color:#eef6f1;max-width:640px;margin:auto;padding:14px}
+input,select,button{font:inherit;padding:9px;width:100%;box-sizing:border-box;border-radius:8px;border:0;margin:3px 0}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.c{background:#193529;border-radius:8px;padding:10px}.c b{display:block;font-size:1.3rem}
+canvas{width:100%;background:#0a1813;border-radius:8px;margin:8px 0}
+table{width:100%;font-size:.85rem}#kill{background:#7c4dff;color:#fff}
 </style>
-<h1>My Practice Bot</h1>
-<p>Practice money only. The bot runs while this page is open.</p>
-<select id="sym"><option>BTCUSDT<option>ETHUSDT<option>SOLUSDT<option>SUIUSDC</select>
+<h2 id="title">My Trade Bot</h2><p>PRACTICE MODE: no real money.</p>
+<div class="g"><select id="sym"><option>BTCUSDT<option>ETHUSDT<option>SOLUSDT<option>BNBUSDT<option>SUIUSDC</select>
 <select id="st"><option value="dca">DCA<option value="ladder">Ladder<option value="ema">EMA<option value="smc">SMC</select>
-<button id="go">Start bot</button>
-<p id="msg"></p>Total balance (USD)<b id="eq">1000.00</b>
-<table id="log"></table>
+<button id="start">Start</button><button id="stop">Stop</button>
+<button id="kill">Kill switch: off</button><button id="close">Sell all</button></div>
+<p id="msg">Stopped</p><canvas id="cv" width="600" height="260"></canvas>
+<div class="g" id="stats"></div>
+<details><summary>Settings</summary><div class="g" id="set"></div><button id="reset">Reset account</button></details>
+<h3>Trades</h3><button id="csv">Download CSV</button><table id="log"></table>
 <script>
-const FEE=.001,ORDER=50,MAX=5,GAP=.02,TAKE=.015,STOP=.08;
-let s,timer,run=0;
-const $=id=>document.getElementById(id);
+const FEE=.001,$=id=>document.getElementById(id);
+const DEF={name:"My Trade Bot",cash:1000,order:50,max:5,gap:2,take:1.5,stop:8,trail:0,loss:0};
+const LABEL={name:"App name",cash:"Start money $",order:"Per buy $",max:"Max buys",gap:"Buy gap %",take:"Min profit %",stop:"Stop-loss % (0=off)",trail:"Trailing % (0=off)",loss:"24h loss limit $ (0=off)"};
+let cfg={...DEF},s,timer,run=0,candles=[];
+const fresh=()=>({cash:cfg.cash,lots:[],log:[],last:0,price:0,killed:false,on:false,sym:"BTCUSDT",st:"dca"});
+function save(){try{localStorage.setItem("bot2",JSON.stringify({cfg,s}))}catch(e){}}
+function load(){try{const d=JSON.parse(localStorage.getItem("bot2"));if(d){cfg={...DEF,...d.cfg};s=d.s}}catch(e){}s=s||fresh()}
 const avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
 const ema=(a,n)=>a.reduce((v,p)=>v+2/(n+1)*(p-v));
 function rsi(c){let u=0,d=0;for(let i=1;i<c.length;i++){const x=c[i]-c[i-1],w=i<=14?1/i:1/14;u+=(Math.max(x,0)-u)*w;d+=(Math.max(-x,0)-d)*w}return d?100-100/(1+u/d):100}
-function signals(k,type){
- const c=k.map(r=>+r[4]),p=c[c.length-1],last=s.lots[s.lots.length-1],lower=!last||p<=last.price*(1-GAP);
- if(type=="dca"){const w=c.slice(-20),m=avg(w),sd=Math.sqrt(avg(w.map(x=>(x-m)**2)));return[last?lower:p<=m-2*sd&&rsi(c)<30,p>=m+2*sd]}
- if(type=="ladder")return[lower&&rsi(c)<65,false];
- if(type=="ema"){const up=ema(c,9)>ema(c,21),before=ema(c.slice(0,-1),9)>ema(c.slice(0,-1),21);return[up&&!before&&!last,!up]}
+function signals(k){
+ const c=k.map(r=>+r[4]),p=c[c.length-1],last=s.lots[s.lots.length-1],lower=!last||p<=last.price*(1-cfg.gap/100);
+ if(s.st=="dca"){const w=c.slice(-20),m=avg(w),sd=Math.sqrt(avg(w.map(x=>(x-m)**2)));return[last?lower:p<=m-2*sd&&rsi(c)<30,p>=m+2*sd]}
+ if(s.st=="ladder")return[lower&&rsi(c)<65,true];
+ if(s.st=="ema"){const up=ema(c,9)>ema(c,21),was=ema(c.slice(0,-1),9)>ema(c.slice(0,-1),21);return[up&&!was&&!last,!up]}
  const h=Math.max(...k.slice(-100).map(r=>+r[2])),l=Math.min(...k.slice(-100).map(r=>+r[3]));
  return[!last&&p<=l+.4*(h-l),p>=h-.25*(h-l)];
 }
-function step(k,type){
+/* Orders are only simulated here. Real trading must run on a private server. */
+function buy(p){s.cash-=cfg.order;s.lots.push({price:p,qty:cfg.order*(1-FEE)/p,cost:cfg.order,peak:p});s.log.unshift({t:Date.now(),side:"BUY",p})}
+function sell(l,p){const got=l.qty*p*(1-FEE);s.cash+=got;s.lots.splice(s.lots.indexOf(l),1);s.log.unshift({t:Date.now(),side:"SELL",p,pl:got-l.cost})}
+function lost(){return -s.log.filter(x=>x.side=="SELL"&&x.t>Date.now()-864e5).reduce((a,x)=>a+x.pl,0)}
+function step(k){
  const p=+k[k.length-1][4],t=k[k.length-1][0];s.price=p;
  if(t===s.last)return;s.last=t;
- const[buy,exit]=signals(k,type);let sold=false;
+ const[want,exit]=signals(k);let sold=false;
  if(s.lots.length){
-  const cost=s.lots.length*ORDER,qty=s.lots.reduce((a,l)=>a+l.qty,0),stop=p<=cost/qty*(1-STOP);
-  for(const l of [...s.lots].reverse()){const g=p*(1-FEE)*l.qty/ORDER-1;
-   if(stop||(type=="ladder"?g>=GAP:exit&&g>=TAKE)){s.cash+=l.qty*p*(1-FEE);s.lots.splice(s.lots.indexOf(l),1);s.log.unshift(["SELL",p]);sold=true}}
+  const cost=s.lots.reduce((a,l)=>a+l.cost,0),qty=s.lots.reduce((a,l)=>a+l.qty,0),stop=cfg.stop>0&&p<=cost/qty*(1-cfg.stop/100);
+  for(const l of [...s.lots].reverse()){
+   l.peak=Math.max(l.peak,p);
+   const gain=(p*(1-FEE)*l.qty/l.cost-1)*100,need=s.st=="ladder"?cfg.gap:cfg.take;
+   const profit=exit&&gain>=need&&(!cfg.trail||p<=l.peak*(1-cfg.trail/100));
+   if(stop||profit){sell(l,p);sold=true}
+  }
  }
- if(buy&&!sold&&s.lots.length<MAX&&s.cash>=ORDER){s.cash-=ORDER;s.lots.push({price:p,qty:ORDER*(1-FEE)/p});s.log.unshift(["BUY",p])}
+ if(cfg.loss>0&&lost()>=cfg.loss)s.killed=true;
+ if(want&&!sold&&!s.killed&&s.lots.length<cfg.max&&s.cash>=cfg.order)buy(p);
+}
+function draw(){
+ const g=$("cv").getContext("2d"),k=candles.slice(-100);g.clearRect(0,0,600,260);if(!k.length)return;
+ const c=k.map(r=>+r[4]),lo=Math.min(...c),hi=Math.max(...c),x=i=>i*600/99,y=p=>240-(p-lo)/(hi-lo||1)*220;
+ g.strokeStyle="#9fd8ff";g.lineWidth=2;g.beginPath();c.forEach((p,i)=>i?g.lineTo(x(i),y(p)):g.moveTo(x(i),y(p)));g.stroke();
+ for(const tr of s.log){const i=k.findIndex(r=>tr.t>=r[0]+3e5&&tr.t<r[0]+6e5);if(i<0)continue;
+  g.fillStyle=tr.side=="BUY"?"#4ade80":"#f87171";g.beginPath();g.arc(x(i),y(tr.p),6,0,7);g.fill()}
 }
 function show(){
- $("eq").textContent=(s.cash+s.lots.reduce((a,l)=>a+l.qty,0)*s.price*(1-FEE)).toFixed(2);
- $("log").innerHTML=s.log.slice(0,30).map(x=>`<tr><td>${x[0]}<td>${x[1]}`).join("");
+ const eq=s.cash+s.lots.reduce((a,l)=>a+l.qty,0)*s.price*(1-FEE),done=s.log.filter(x=>x.side=="SELL");
+ const win=done.length?Math.round(done.filter(x=>x.pl>0).length/done.length*100)+"%":"-";
+ $("stats").innerHTML=[["Balance",eq.toFixed(2)],["Profit / loss",(eq-cfg.cash).toFixed(2)],["Cash",s.cash.toFixed(2)],["Open buys",s.lots.length],["Closed trades",done.length],["Win rate",win]].map(a=>`<div class="c">${a[0]}<b>${a[1]}</b></div>`).join("");
+ $("log").innerHTML=s.log.slice(0,30).map(x=>`<tr><td>${new Date(x.t).toLocaleString()}<td>${x.side}<td>${x.p}<td>${x.pl==null?"":x.pl.toFixed(2)}`).join("");
+ $("kill").textContent="Kill switch: "+(s.killed?"ON (no new buys)":"off");
+ $("title").textContent=cfg.name;draw();
 }
-async function tick(sym,type,id){
+async function tick(id){
  try{
-  const r=await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${sym}&interval=5m&limit=500`);
+  const r=await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${s.sym}&interval=5m&limit=500`);
   if(!r.ok)throw 0;
   const k=(await r.json()).slice(0,-1);
   if(id!==run)return;
-  step(k,type);show();
-  $("msg").textContent="Running. Last price: "+s.price;
+  candles=k;step(k);save();show();$("msg").textContent=`Running ${s.sym}. Price: ${s.price}`;
  }catch(e){if(id===run)$("msg").textContent="Cannot get the price. Trying again…"}
- if(id===run)timer=setTimeout(tick,30000,sym,type,id);
+ if(id===run)timer=setTimeout(tick,30000,id);
 }
-$("go").onclick=()=>{
- clearTimeout(timer);s={cash:1000,lots:[],log:[],last:0,price:0};
- $("eq").textContent="1000.00";$("log").innerHTML="";$("msg").textContent="Getting the price…";
- tick($("sym").value,$("st").value,++run);
-};
+function halt(){clearTimeout(timer);run++;s.on=false;$("msg").textContent="Stopped";save()}
+function start(){
+ const sym=$("sym").value,st=$("st").value;
+ if(s.lots.length&&(sym!=s.sym||st!=s.st)){$("msg").textContent="Sell all before changing coin or strategy.";$("sym").value=s.sym;$("st").value=s.st;return}
+ halt();if(sym!=s.sym||st!=s.st)s.last=0;
+ s.sym=sym;s.st=st;s.on=true;$("msg").textContent="Getting the price…";tick(run);
+}
+function settings(){
+ $("set").innerHTML=Object.keys(DEF).map(k=>`<label>${LABEL[k]}<input id="f_${k}"></label>`).join("");
+ for(const k in DEF){const f=$("f_"+k);f.value=cfg[k];f.onchange=()=>{
+  const v=k=="name"?f.value:Number(f.value);
+  if(k!="name"&&!(v>=0)){f.value=cfg[k];return}
+  if(k=="cash")s.cash+=v-cfg.cash;cfg[k]=v;save();show()}}
+}
+load();settings();$("sym").value=s.sym;$("st").value=s.st;show();
+$("start").onclick=start;$("stop").onclick=halt;
+$("kill").onclick=()=>{s.killed=!s.killed;save();show()};
+$("close").onclick=()=>{if(!s.price)return;[...s.lots].forEach(l=>sell(l,s.price));save();show()};
+$("reset").onclick=()=>{halt();s=fresh();candles=[];save();show()};
+$("csv").onclick=()=>{const a=document.createElement("a");a.href="data:text/csv,"+encodeURIComponent("time,side,price,profit\n"+s.log.map(x=>[new Date(x.t).toISOString(),x.side,x.p,x.pl??""].join()).join("\n"));a.download="trades.csv";a.click()};
+if(s.on)start();
 </script></html>
