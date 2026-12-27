@@ -97,26 +97,61 @@ function trade(){
    l.peak=Math.max(l.peak,p);
    const gain=C.st=="LADDER"?(l.q*p*(1-F)/l.cost-1)*100:whole;
    if(A.exit&&gain>=C.take)l.armed=true;
-   const go=C.trail>0?l.armed&&p<=l.peak*(1-C.trail/100)&&gain>=C.take:A.exit&&gain>=C.take;
-   if(go){sell(l,p,"profit");sold=true}
-  });
- }
- if(A.want&&!sold)buy(p,C.amt);
+   const go=C.trail>0?l.armed&&p<=l.peak*(1-
+                                          function chart(){
+ const g=$("cv").getContext("2d"),k=K.slice(-80);g.clearRect(0,0,600,440);if(!k.length||!A)return;
+ const cost=sum(S.lots,l=>l.cost),q=sum(S.lots,l=>l.q);
+ const lines=[[A.buyLine,"BUY ZONE","#4c8dff"],[A.sellLine,"SELL ZONE","#e0a43a"],[q?cost/q:0,"AVG COST","#c77dff"]].filter(x=>x[0]>0);
+ const all=k.flatMap(r=>[+r[2],+r[3]]).concat(lines.map(x=>x[0]));
+ const lo=Math.min(...all),hi=Math.max(...all),y=v=>310-(v-lo)/(hi-lo||1)*295,x=i=>i*6.5+4;
+ g.font="16px sans-serif";g.lineWidth=1;
+ const line=(yy,col,txt)=>{g.strokeStyle=g.fillStyle=col;g.beginPath();g.moveTo(0,yy);g.lineTo(600,yy);g.stroke();g.fillText(txt,470,yy-4)};
+ k.forEach((r,i)=>{const o=+r[1],c=+r[4];g.strokeStyle=g.fillStyle=c>=o?"#2ecc8f":"#ef5d68";
+  g.beginPath();g.moveTo(x(i),y(+r[2]));g.lineTo(x(i),y(+r[3]));g.stroke();
+  g.fillRect(x(i)-2,y(Math.max(o,c)),4,Math.max(1,Math.abs(y(o)-y(c))))});
+ lines.forEach(l=>line(y(l[0]),l[2],l[1]+" "+n2(l[0])));
+ S.log.filter(t=>t.sym==S.c.sym).forEach(t=>{const i=k.findIndex(r=>t.t>=r[0]&&t.t<=r[6]);if(i<0)return;
+  g.fillStyle=t.s=="BUY"?"#4c8dff":"#ffd166";g.beginPath();g.arc(x(i),y(t.p),6,0,7);g.fill()});
+ const R=A.R.slice(-79),ry=v=>430-v;
+ line(ry(70),"#7a3b45","70");line(ry(30),"#2f6b55","30");
+ g.strokeStyle="#fff";g.beginPath();R.forEach((v,i)=>i?g.lineTo(x(i),ry(v)):g.moveTo(x(i),ry(v)));g.stroke();
 }
-async function loop(){
- const me=++id;clearTimeout(timer);
- try{
-  const r=await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${S.c.sym}&interval=${S.c.tf}&limit=500`);
-  if(!r.ok)throw 0;
-  const all=await r.json();
-  if(me!==id)return;
-  K=all;price=+all[all.length-1][4];
-  const closed=all.slice(0,-1),stamp=closed[closed.length-1][0];
-  A=analyse(closed);
-  if(S.running&&stamp!==S.last){S.last=stamp;trade();A=analyse(closed)}
-  save();show();
- }catch(e){if(me===id)$("head").textContent="Cannot get the price. Trying again…"}
- if(me===id)timer=setTimeout(loop,15000);
+function show(){
+ const C=S.c,sells=S.log.filter(t=>t.s=="SELL"),real=sum(sells,t=>t.pl);
+ const cost=sum(S.lots,l=>l.cost),q=sum(S.lots,l=>l.q),open=q*price*(1-F)-cost,wins=sells.filter(t=>t.pl>0).length;
+ $("head").innerHTML=`<b>${C.sym} ${price||""}</b><small>${C.tf} · ${C.st} · ${S.running?"running":"stopped"}</small>`;
+ $("run").textContent=S.running?"Stop bot":"Start bot";
+ $("pause").textContent=S.paused?"Resume buying":"Pause buying";
+ $("stats").innerHTML=card("Realised P/L",n2(real),sells.length+" sells")+card("Unrealised P/L",n2(open),S.lots.length+" open")+card("Balance",n2(C.budget+real+open))+card("Win rate",sells.length?Math.round(wins/sells.length*100)+"%":"-")+card("Invested",n2(cost))+card("Budget used",Math.round(cost/C.budget*100)+"%");
+ if(A)$("signal").innerHTML=`<b>${A.want?"Buy signal":"Waiting"}</b><small>RSI ${n2(A.rsi)}</small>`+A.checks.map(x=>`<div class="row"><span>${x[1]?"✅":"❌"} ${x[0]}</span><small>${x[2]}</small></div>`).join("");
+ $("pos").innerHTML="<b>Open position</b>"+(S.lots.length?`<div class="row"><span>Average cost</span><span>${n2(cost/q)}</span></div>`+S.lots.map((l,i)=>`<div class="row"><span>#${i+1} · ${n2(l.p)}</span><button style="width:auto" data-i="${i}">Close</button></div>`).join("")+'<button class="r" data-i="all">Close whole position</button>':"<small>No open buys</small>");
+ $("list").innerHTML=S.log.length?S.log.slice(0,100).map(t=>`<div class="row"><span>${t.s} ${t.sym}<br><small>${new Date(t.t).toLocaleString()}</small></span><span>${n2(t.p)}<br><small>${t.pl==null?"":n2(t.pl)+" "+t.why}</small></span></div>`).join(""):"No trades yet";
+ const since=Date.now()-$("days").value*864e5,r=S.log.filter(t=>t.t>since),rs=r.filter(t=>t.s=="SELL"),w=rs.filter(t=>t.pl>0).length;
+ $("rep").innerHTML=card("Realised P/L",n2(sum(rs,t=>t.pl)))+card("Win rate",rs.length?Math.round(w/rs.length*100)+"%":"-",w+" wins · "+(rs.length-w)+" losses")+card("Total bought",n2(sum(r.filter(t=>t.s=="BUY"),t=>t.usd)))+card("Best / worst",rs.length?n2(Math.max(...rs.map(t=>t.pl)))+" / "+n2(Math.min(...rs.map(t=>t.pl))):"-");
+ chart();
 }
-const card=(t,v,s)=>`<div class="card">${t}<b>${v}</b><small>${s||""}</small></div>`;
-function chart(){
+function form(){
+ $("form").innerHTML=FIELDS.map(([k,label,o])=>`<label>${label}${o?`<select id="f_${k}">${o.map(v=>`<option>${v}</option>`).join("")}</select>`:`<input type="number" step="any" id="f_${k}">`}</label>`).join("");
+ FIELDS.forEach(([k])=>$("f_"+k).value=S.c[k]);
+}
+document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{
+ document.querySelectorAll("nav button").forEach(x=>{x.className=x==b?"on":"";$(x.dataset.t).hidden=x!=b});
+ if(b.dataset.t=="settings")form();
+});
+$("save").onclick=()=>{
+ const c={};
+ for(const [k,,o] of FIELDS){c[k]=o?$("f_"+k).value:Number($("f_"+k).value);if(!o&&!(c[k]>=0)){alert("Check the numbers");return}}
+ if(!(c.amt>0&&c.budget>0&&c.max>=1&&c.swing>=1&&c.len>=20&&c.len<=499)){alert("Check amount, budget, buys and range (20 to 499)");return}
+ if(S.lots.length&&c.sym!=S.c.sym){alert("Close the position before changing coin");return}
+ S.c=c;S.last=0;K=[];A=null;price=0;save();loop();alert("Saved");
+};
+$("run").onclick=()=>{S.running=!S.running;S.last=0;save();show();loop()};
+$("pause").onclick=()=>{S.paused=!S.paused;save();loop()};
+$("buy").onclick=()=>{if(!buy(price,Number($("man").value)||S.c.amt))alert("Cannot buy: no price, budget or buys left");save();show()};
+$("pos").onclick=e=>{const i=e.target.dataset.i;if(i===undefined||!price)return;
+ (i=="all"?[...S.lots]:[S.lots[i]]).forEach(l=>sell(l,price,"manual"));save();show()};
+$("days").onchange=show;
+$("reset").onclick=()=>{if(!confirm("Delete all practice trades?"))return;S.lots=[];S.log=[];S.running=false;S.cool=0;S.last=0;save();show()};
+$("csv").onclick=()=>{const a=document.createElement("a");a.href="data:text/csv,"+encodeURIComponent("time,side,coin,price,profit\n"+S.log.map(t=>[new Date(t.t).toISOString(),t.s,t.sym,t.p,t.pl??""].join()).join("\n"));a.download="trades.csv";a.click()};
+show();loop();
+</script></html>
